@@ -1,0 +1,413 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global hardened helper primitives
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'nomanrajputbhatti464@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidStringList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxLen &&
+        (data[field].size() == 0 || data[field][0] is string)
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Entity validation blueprints (called on BOTH create and update)
+    // ------------------------------------------------------------------
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'brand', 'model', 'category', 'pricePkr',
+          'isDemoPrice', 'stockStatus', 'stockQty', 'description',
+          'imageSource', 'featured', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'brand', 'model', 'category', 'pricePkr',
+          'isDemoPrice', 'stockStatus', 'stockQty', 'description',
+          'highlights', 'powerSource', 'displayType', 'digits',
+          'dimensions', 'warranty', 'imageUrl', 'imageSource',
+          'visualKey', 'featured', 'isSeeded', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 60
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 60
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 60
+        && data.pricePkr is number && data.pricePkr >= 0 && data.pricePkr <= 10000000
+        && data.isDemoPrice is bool
+        && data.stockStatus in ['in_stock', 'low_stock', 'out_of_stock']
+        && data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 100000
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 1500
+        && isValidStringList(data, 'highlights', 10)
+        && isValidOptionalString(data, 'powerSource', 60)
+        && isValidOptionalString(data, 'displayType', 80)
+        && isValidOptionalString(data, 'digits', 40)
+        && isValidOptionalString(data, 'dimensions', 80)
+        && isValidOptionalString(data, 'warranty', 80)
+        && isValidOptionalString(data, 'imageUrl', 500)
+        && data.imageSource in ['studio_generated', 'model_render', 'uploaded_shop', 'external_url']
+        && isValidOptionalString(data, 'visualKey', 80)
+        && data.featured is bool
+        && (!('isSeeded' in data) || data.isSeeded is bool)
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'sortOrder', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'sortOrder', 'ownerId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+        && isValidOptionalString(data, 'description', 300)
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderNumber', 'customerUid', 'customerName', 'customerPhone',
+          'shippingAddress', 'city', 'paymentMethod', 'items',
+          'subtotalPkr', 'deliveryFeePkr', 'totalPkr', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderNumber', 'customerUid', 'customerName', 'customerPhone',
+          'customerEmail', 'shippingAddress', 'city', 'paymentMethod',
+          'items', 'subtotalPkr', 'deliveryFeePkr', 'totalPkr',
+          'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 32
+        && data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.customerPhone is string && data.customerPhone.size() >= 7 && data.customerPhone.size() <= 30
+        && isValidOptionalString(data, 'customerEmail', 120)
+        && data.shippingAddress is string && data.shippingAddress.size() >= 5 && data.shippingAddress.size() <= 300
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.paymentMethod in ['cod', 'whatsapp', 'bank_transfer']
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 50
+        && data.items[0] is map
+        && data.subtotalPkr is number && data.subtotalPkr >= 0 && data.subtotalPkr <= 100000000
+        && data.deliveryFeePkr is number && data.deliveryFeePkr >= 0 && data.deliveryFeePkr <= 100000
+        && data.totalPkr is number && data.totalPkr >= 0 && data.totalPkr <= 100100000
+        && data.status in ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled']
+        && isValidOptionalString(data, 'notes', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInquiry(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'email', 'subject', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'phone', 'email', 'subject', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && isValidOptionalString(data, 'phone', 30)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 2000
+        && data.status in ['new', 'reviewed', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll(['brandName', 'deliveryFeePkr', 'freeDeliveryThresholdPkr', 'updatedAt'])
+        && data.keys().hasOnly([
+          'brandName', 'logoUrl', 'whatsappNumber', 'phone', 'email',
+          'address', 'city', 'hours', 'announcement',
+          'deliveryFeePkr', 'freeDeliveryThresholdPkr', 'deletedSeedIds',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.brandName is string && data.brandName.size() >= 2 && data.brandName.size() <= 80
+        && isValidOptionalString(data, 'logoUrl', 500)
+        && isValidOptionalString(data, 'whatsappNumber', 24)
+        && isValidOptionalString(data, 'phone', 30)
+        && isValidOptionalString(data, 'email', 120)
+        && isValidOptionalString(data, 'address', 240)
+        && isValidOptionalString(data, 'city', 60)
+        && isValidOptionalString(data, 'hours', 120)
+        && isValidOptionalString(data, 'announcement', 160)
+        && data.deliveryFeePkr is number && data.deliveryFeePkr >= 0 && data.deliveryFeePkr <= 100000
+        && data.freeDeliveryThresholdPkr is number && data.freeDeliveryThresholdPkr >= 0 && data.freeDeliveryThresholdPkr <= 10000000
+        && isValidStringList(data, 'deletedSeedIds', 200)
+        && isValidOptionalString(data, 'updatedBy', 128)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['email', 'createdAt'])
+        && data.keys().hasOnly(['email', 'displayName', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && isValidOptionalString(data, 'displayName', 100)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['displayName', 'createdAt', 'updatedAt'])
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ------------------------------------------------------------------
+    // /products/{productId} — Public catalog read, Admin-only writes
+    // ------------------------------------------------------------------
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if resource.data.pricePkr >= 0;
+
+      allow create: if isSignedIn()
+        && isValidId(productId)
+        && isValidProduct(incoming())
+        && incoming().id == productId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidProduct(incoming())
+        && isValidId(productId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'brand', 'model', 'category', 'pricePkr', 'isDemoPrice',
+            'stockStatus', 'stockQty', 'description', 'highlights',
+            'powerSource', 'displayType', 'digits', 'dimensions', 'warranty',
+            'imageUrl', 'imageSource', 'visualKey', 'featured', 'isSeeded', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn() && isValidId(productId) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /categories/{categoryId} — Public catalog read, Admin-only writes
+    // ------------------------------------------------------------------
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if resource.data.sortOrder >= 0;
+
+      allow create: if isSignedIn()
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().id == categoryId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidCategory(incoming())
+        && isValidId(categoryId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'sortOrder', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn() && isValidId(categoryId) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /orders/{orderId} — PII isolated: owner or admin only
+    // ------------------------------------------------------------------
+    match /orders/{orderId} {
+      allow get: if isSignedIn()
+        && isValidId(orderId)
+        && (existing().customerUid == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() && (
+        existing().customerUid == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().customerUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidOrder(incoming())
+        && isValidId(orderId)
+        && incoming().customerUid == existing().customerUid
+        && incoming().orderNumber == existing().orderNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().customerUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(orderId) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /inquiries/{inquiryId} — Contact PII isolated: owner or admin only
+    // ------------------------------------------------------------------
+    match /inquiries/{inquiryId} {
+      allow get: if isSignedIn()
+        && isValidId(inquiryId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isVerified()
+        && isValidId(inquiryId)
+        && isValidInquiry(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidInquiry(incoming())
+        && isValidId(inquiryId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(inquiryId) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /settings/{settingId} — Public storefront settings (get only)
+    // ------------------------------------------------------------------
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'store';
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(settingId)
+        && settingId == 'store'
+        && isValidStoreSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidStoreSettings(incoming())
+        && isValidId(settingId)
+        && settingId == 'store'
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'brandName', 'logoUrl', 'whatsappNumber', 'phone', 'email',
+          'address', 'city', 'hours', 'announcement',
+          'deliveryFeePkr', 'freeDeliveryThresholdPkr', 'deletedSeedIds',
+          'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /admins/{userId} — Admin RBAC registry (admin-only, no self-promo)
+    // ------------------------------------------------------------------
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidAdminMember(incoming())
+        && incoming().createdAt == request.time
+        && isAdmin();
+
+      allow update: if isSignedIn()
+        && isValidAdminMember(incoming())
+        && isValidId(userId)
+        && incoming().createdAt == existing().createdAt
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /users/{userId} — Non-PII shopper profile (owner or admin only)
+    // ------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidUserProfile(incoming())
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+    }
+  }
+}

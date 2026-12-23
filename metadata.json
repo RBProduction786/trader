@@ -1,0 +1,6 @@
+{
+  "name": "HASHIM TRADERS",
+  "description": "Online calculator store for HASHIM TRADERS featuring 60+ scientific, desktop, printing, financial, graphing, and engineering calculators with demo PKR pricing, WhatsApp ordering, and a full admin dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
